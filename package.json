@@ -1,19 +1,26 @@
 {
   "name": "waterboy",
   "version": "1.0.0",
-  "description": "Lightweight CLI tool to add watermarks to images",
-  "main": "waterboy.js",
+  "description": "Lightweight CLI tool to add watermarks to images (TypeScript)",
+  "type": "module",
+  "main": "src/waterboy.ts",
   "bin": {
-    "waterboy": "./waterboy.js"
+    "waterboy": "./src/waterboy.ts"
   },
   "scripts": {
-    "test": "node test-waterboy.js",
-    "example": "node example.js"
+    "test": "node --experimental-strip-types test/test-waterboy.ts",
+    "example": "node --experimental-strip-types example.ts",
+    "build": "tsc",
+    "type-check": "tsc --noEmit"
   },
-  "keywords": ["watermark", "cli", "image"],
+  "keywords": ["watermark", "cli", "image", "typescript"],
   "author": "AI Assistant",
   "license": "MIT",
   "dependencies": {
-    "jimp": "^1.6.0"
+    "canvas": "^2.11.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "typescript": "^5.5.4"
   }
 }
