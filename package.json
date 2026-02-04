@@ -1,0 +1,19 @@
+{
+  "name": "waterboy",
+  "version": "1.0.0",
+  "description": "Lightweight CLI tool to add watermarks to images",
+  "main": "waterboy.js",
+  "bin": {
+    "waterboy": "./waterboy.js"
+  },
+  "scripts": {
+    "test": "node test-waterboy.js",
+    "example": "node example.js"
+  },
+  "keywords": ["watermark", "cli", "image"],
+  "author": "AI Assistant",
+  "license": "MIT",
+  "dependencies": {
+    "jimp": "^1.6.0"
+  }
+}
