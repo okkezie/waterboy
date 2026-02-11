@@ -1,12 +1,13 @@
 import { Jimp, measureText, measureTextHeight, cssColorToHex } from 'jimp';
 import { Readable } from 'stream';
 import fs from 'fs';
-import { WatermarkOptions, ImageSource } from './types';
+import { createWorker } from 'tesseract.js';
+import type { RecognizeResult } from 'tesseract.js';
+import { WatermarkOptions, ImageSource, RemovalOptions, TextDetection } from './types';
 import { getFontPath, calculatePosition, loadJimpFont } from './utils';
 
 /**
- * Waterboy SDK for adding text watermarks to images using Jimp.
- * Reuses utils for modularity. Supports overloads for Buffer/stream/path input/output.
+ * Waterboy SDK. Supports add (watermarks) + remove (text/watermark removal via OCR+inpaint).
  */
 export class Waterboy {
   // Overload 1: Buffer in -> Buffer out (default)
@@ -53,10 +54,10 @@ export class Waterboy {
       buffer = await fs.promises.readFile(source);
     } else {
       // Stream: consume to buffer
-      buffer = await new Promise((resolve, reject) => {
+      buffer = await new Promise<Buffer>((resolve, reject) => {
         const chunks: Buffer[] = [];
-        source.on('data', chunk => chunks.push(chunk));
-        source.on('end', () => resolve(Buffer.concat(chunks)));
+        source.on('data', (chunk: Buffer) => chunks.push(chunk));
+        source.on('end', () => resolve((Buffer as any).concat(chunks)));
         source.on('error', reject);
       });
     }
@@ -79,12 +80,13 @@ export class Waterboy {
 
     const hex = color.startsWith('#') ? color : '#' + color;
     const targetColor = cssColorToHex ? cssColorToHex(hex) : parseInt(hex.replace('#', ''), 16);
-    watermark.scan(0, 0, width, height, (xCoord, yCoord, idx) => {
-      const a = watermark.bitmap.data[idx + 3];
+    watermark.scan(0, 0, width, height, (xCoord: number, yCoord: number, idx: number) => {
+      const data = watermark.bitmap.data as any;
+      const a = data[idx + 3];
       if (a > 0) {
-        watermark.bitmap.data[idx] = (targetColor >> 16) & 255;
-        watermark.bitmap.data[idx + 1] = (targetColor >> 8) & 255;
-        watermark.bitmap.data[idx + 2] = targetColor & 255;
+        data[idx] = (targetColor >> 16) & 255;
+        data[idx + 1] = (targetColor >> 8) & 255;
+        data[idx + 2] = targetColor & 255;
       }
     });
 
@@ -95,7 +97,141 @@ export class Waterboy {
 
     // Return stream or buffer per option
     if (returnStream) {
-      return Readable.from(outBuffer);
+      return Readable.from(outBuffer as any);
+    }
+    return outBuffer;
+  }
+
+  /**
+   * Detects text in image using Tesseract.js. Returns bounding boxes.
+   */
+  async detectText(buffer: Buffer, options: { lang?: string; confidence?: number } = {}): Promise<TextDetection[]> {
+    const { lang = 'eng', confidence = 70 } = options;
+    const worker = await createWorker(lang, 1, { logger: () => {} });
+    const result: RecognizeResult = await worker.recognize(buffer);
+    await worker.terminate();
+    const words: any[] = [];
+    result.data.blocks?.forEach((block: any) => {
+      block.paragraphs?.forEach((para: any) => {
+        para.lines?.forEach((line: any) => {
+          line.words?.forEach((word: any) => words.push(word));
+        });
+      });
+    });
+    return words
+      .filter((word: any) => word.confidence >= confidence)
+      .map((word: any) => ({
+        text: word.text,
+        confidence: word.confidence,
+        bbox: {
+          x: word.bbox.x0,
+          y: word.bbox.y0,
+          width: word.bbox.x1 - word.bbox.x0,
+          height: word.bbox.y1 - word.bbox.y0
+        }
+      }));
+  }
+
+  /**
+   * Local inpainting: fill region via border pixel averaging using Jimp.scan.
+   */
+  private async inpaintLocal(image: any, bbox: { x: number; y: number; width: number; height: number }): Promise<void> {
+    const { x, y, width, height } = bbox;
+    const pad = 2;
+    image.scan(x, y, width, height, (px: number, py: number, idx: number) => {
+      let r = 0, g = 0, b = 0, count = 0;
+      for (let dx = -pad; dx <= width + pad; dx++) {
+        for (let dy = -pad; dy <= height + pad; dy++) {
+          if (dx < 0 || dx >= width || dy < 0 || dy >= height) {
+            const sx = Math.max(0, Math.min(image.bitmap.width - 1, x + dx));
+            const sy = Math.max(0, Math.min(image.bitmap.height - 1, y + dy));
+            const sidx = (sy * image.bitmap.width + sx) * 4;
+            r += image.bitmap.data[sidx];
+            g += image.bitmap.data[sidx + 1];
+            b += image.bitmap.data[sidx + 2];
+            count++;
+          }
+        }
+      }
+      if (count > 0) {
+        const data = image.bitmap.data as any;
+        data[idx] = Math.floor(r / count);
+        data[idx + 1] = Math.floor(g / count);
+        data[idx + 2] = Math.floor(b / count);
+        data[idx + 3] = 255;
+      }
+    });
+  }
+
+  // Overloads for remove similar to add
+  async remove(source: Buffer, options?: RemovalOptions & { returnStream?: false }): Promise<Buffer | TextDetection[]>;
+  async remove(source: Buffer, options: RemovalOptions & { returnStream: true }): Promise<Readable | TextDetection[]>;
+  async remove(source: string, options?: RemovalOptions & { returnStream?: false }): Promise<Buffer | TextDetection[]>;
+  async remove(source: ImageSource, options?: RemovalOptions): Promise<Buffer | Readable | TextDetection[]>;
+
+  /**
+   * Removes text/watermarks. Detects via OCR, inpaints. Supports dryRun.
+   */
+  async remove(source: ImageSource, options: RemovalOptions = {}): Promise<Buffer | Readable | TextDetection[]> {
+    const {
+      strategy = 'local',
+      dryRun = false,
+      lang = 'eng',
+      confidence = 70,
+      debug = false,
+      returnStream = false
+    } = options;
+
+    // normalize source to buffer
+    let buffer: Buffer;
+    if (Buffer.isBuffer(source)) {
+      buffer = source;
+    } else if (typeof source === 'string') {
+      buffer = await fs.promises.readFile(source);
+    } else {
+      buffer = await new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        source.on('data', (chunk: Buffer) => chunks.push(chunk));
+        source.on('end', () => resolve((Buffer as any).concat(chunks)));
+        source.on('error', reject);
+      });
+    }
+
+    const image = await Jimp.read(buffer);
+    const detections = await this.detectText(buffer, { lang, confidence });
+
+    if (dryRun) {
+      return detections;
+    }
+
+    // inpaint each detection
+    for (const det of detections) {
+      if (strategy === 'local') {
+        await this.inpaintLocal(image, det.bbox);
+      }
+    }
+
+    // debug mask: binary image with white on detected text areas
+    if (debug) {
+      const mask = new Jimp({ width: image.bitmap.width, height: image.bitmap.height, color: 0x000000ff });
+      for (const det of detections) {
+        const { x, y, width, height } = det.bbox;
+        mask.scan(x, y, width, height, (mx: number, my: number, midx: number) => {
+          const data = mask.bitmap.data as any;
+          data[midx] = 255;
+          data[midx + 1] = 255;
+          data[midx + 2] = 255;
+          data[midx + 3] = 255;
+        });
+      }
+      const maskBuffer = await mask.getBuffer('image/png', {});
+      return maskBuffer; // for CLI debug
+    }
+
+    const outBuffer = await image.getBuffer('image/jpeg', {});
+
+    if (returnStream) {
+      return Readable.from(outBuffer as any);
     }
     return outBuffer;
   }

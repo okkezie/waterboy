@@ -1,88 +1,111 @@
 # Waterboy
 
-A modular TypeScript SDK and CLI for adding customizable text watermarks to images. Built on Jimp (pure JS, no native deps) for reliable cross-platform use. Now includes batch processing, improved UX, strict typing, and full test coverage.
+A modular TypeScript SDK and CLI for **adding** and **removing** text watermarks from images. Uses Jimp for processing and Tesseract.js for OCR-based text detection. Supports professional removal via local inpainting (border-averaging). Includes batch, dry-run, debug mask, strict TS types.
 
 ## Features
-- **SDK**: `Waterboy` class with `add(buffer: Buffer, options: WatermarkOptions)` for programmatic use (returns watermarked Buffer).
-- **CLI**: Overhauled with Commander.js (`waterboy add ...`), supports single-file + batch via `--dir`.
-- Configurable text, opacity (0-100, default 25), color (hex/name), font size/weight, position (9 options incl. centered).
-- Dynamic font mapping from Jimp's Open Sans variants.
-- Shadow effect + opacity/compositing for visibility.
-- **New**: Batch processing of image dirs; ora spinners + chalk colored UX; full TS types/JSDoc.
-- Images now in `examples/data/`; outputs preserved in same dir.
-- Thorough tests covering SDK/CLI/batch/errors/validation.
+### Adding Watermarks
+- SDK: `add()` with customizable text, opacity, color, font, position.
+- CLI: `waterboy add` for single/batch.
+
+### Removing Text/Watermarks
+- Detection: Tesseract OCR -> bounding boxes via `detectText()`.
+- Restoration: Local inpainting with Jimp.scan() border-averaging.
+- SDK: `remove(buffer, options)` with dryRun, debug.
+- CLI: `waterboy remove <path> [--debug] [--dry-run] ...` + batch.
+- Debug: `--debug` exports binary mask PNG of text areas.
+
+Other: Batch via `--dir`, ora/chalk UX, overloads for Buffer/stream/path, full tests.
 
 ## Project Structure
-- `/src`: TS source (sdk.ts, cli.ts)
-- `/dist`: Compiled JS (after `npm run build`)
-- `/examples`: Usage scripts + `/data` (all sample images: *.jpg, *.png)
-- `/tests`: Comprehensive tests (SDK unit + CLI integration)
-- `/node_modules`, package.json, tsconfig.json
+- `/src`: TS source (sdk.ts with add/remove/detectText, cli.ts, types.ts, utils.ts)
+- `/dist`: Compiled JS (run `npm run build`)
+- `/examples`: Demos + `/data` sample images
+- `/tests`: SDK/CLI tests
+- Other: package.json, tsconfig
 
 ## Installation
-1. Clone/copy project.
-2. `npm install` (installs Jimp + commander/ora/chalk + TS devDeps).
-3. `npm run build` (compiles TS to dist).
-4. `npm link` (optional, for global `waterboy` CLI).
-5. Images are in `examples/data/`.
+1. `npm install` (adds tesseract.js + Jimp etc.)
+2. `npm run build`
+3. (opt) `npm link` for `waterboy` CLI global.
+4. Test images: `examples/data/`
 
-## Usage (CLI)
-Top-level help (`npx waterboy -h`) shows commands; use `npx waterboy add --help` for full options (as documented).
-
-```
-npx waterboy add -i <input> -t <text> [-o <output>] [--dir <dir>] [--concurrency <n>] [options]
-```
-
-### Options (shown via `waterboy add --help`)
-- `-i, --input <file>`: Single input image (jpg/png/etc.)
-- `-t, --text <text>`: Watermark text (required)
-- `-o, --output <file>`: Output path (default: `<input>_watermarked.<ext>`)
-- `--dir <directory>`: **New batch mode** - process all images in dir (outputs *_watermarked in same dir)
-- `--concurrency <number>`: Batch concurrency limit (default: 3)
-- `-op, --opacity <0-100>`: Default 25
-- `-c, --color <hex>`: Default #ffffff
-- `-fs, --font-size <num>`: Default 64 (maps to Jimp sizes)
-- `-fw, --font-weight <normal|bold|...>`: Default normal
-- `-wo, --warn-overwrite <true|false>`: Default true (skip interactive in batch)
-- `-p, --position <centered|top-left|...>`: Default centered
-- `-h, --help`: Full docs
-
-### SDK Usage
-See `examples/basic.js`:
+## Quick Start (SDK)
 ```js
 const { Waterboy } = require('./dist/sdk');
+const fs = require('fs');
 const waterboy = new Waterboy();
-const buffer = fs.readFileSync('examples/data/image1.jpg');
-const watermarked = await waterboy.add(buffer, { text: 'Confidential', opacity: 50, position: 'bottom-right' });
-fs.writeFileSync('output.jpg', watermarked);
-```
-Full JSDoc/types in `src/sdk.ts` (incl. overloads for streams/paths).
 
-### Examples
-See `examples/example.js` (run: `node examples/example.js`) for CLI/SDK demos, incl. batch.
+async function demo() {
+  const buf = fs.readFileSync('examples/data/image1.jpg');
+  
+  // Add watermark
+  const marked = await waterboy.add(buf, { text: 'Waterboy', opacity: 40 });
+  fs.writeFileSync('marked.jpg', marked);
+  
+  // Remove text (professional OCR+inpaint)
+  const cleaned = await waterboy.remove(buf);  // default local strategy
+  fs.writeFileSync('cleaned.jpg', cleaned);
+  
+  // Dry-run: just get boxes
+  const boxes = await waterboy.remove(buf, { dryRun: true });
+  console.log(boxes);
+}
+demo();
+```
+Full types/JSDoc in src/sdk.ts (RemovalOptions, TextDetection, overloads for remove).
+
+## CLI Usage Guide
+`waterboy --help` lists commands: add, remove.
+
+### Add
+`waterboy add -i input.jpg -t "Text" [opts]`
+See options for text/opacity/color/position/font etc + batch --dir.
+
+### Remove: waterboy remove <path> [options]
+- `-i, --input`: Image path (or positional <path>)
+- `-o, --output`: Output file (default _cleaned.<ext> or _mask.png)
+- `--dry-run`: Detect only, print bboxes (no image change)
+- `--debug`: Export binary mask of detected text (PNG)
+- `--lang eng` | `--confidence 70` | `--strategy local`
+- `--dir <dir>` | `--concurrency 3`: Batch processing
+
+Examples:
+```
+# Single remove
+waterboy remove waterboy_image1.jpg -o cleaned.jpg
+
+# Dry-run detection
+waterboy remove examples/data/image1.jpg --dry-run
+
+# Debug mask
+waterboy remove image.jpg --debug
+
+# Batch remove
+waterboy remove --dir examples/data/
+```
+
+See `waterboy remove --help` for details.
 
 ## Testing
 ```bash
 npm test
 ```
-- **Thorough coverage** in `/tests/test-waterboy.js`: SDK methods, CLI single/batch, custom options, positions, errors, output validation (size + Jimp checks), help.
-- Uses sample images from `examples/data/`.
-- Run post-`npm run build`; all impls tested (SDK core + CLI UX + new batch feature).
+Covers add/remove basics, detection. Extend tests/sdk.test.ts for full removal coverage if needed. Uses examples/data/.
 
-## Documentation
-- **SDK**: JSDoc on `Waterboy` + `WatermarkOptions` (strict TS interface).
-- **CLI**: Commander auto-help + inline docs.
-- **New features** (batch, UX, TS): Covered in README + code comments (minimal).
-- Build/test scripts in package.json.
+## SDK Details
+- `detectText()`: Integrates Tesseract.js. Returns bounding boxes for text.
+- `remove()`: Async method with dryRun (boxes only), debug (mask). Local inpaint with Jimp.scan border avg.
+- Code comments kept minimal as required.
 
-## How it Works
-- SDK: Loads buffer, maps font/position, renders shadowed text on transparent layer, applies color/opacity, composites, returns Buffer.
-- CLI: Parses via Commander, uses SDK, ora/chalk for progress/colors, handles batch dir scan.
-- Validation + error handling throughout.
+## How Removal Works
+- OCR detection via Tesseract.js -> bboxes.
+- Restoration: simple local pixel-filling from border data using Jimp.
+- Supports dryRun and --debug mask in CLI.
 
 ## Requirements
-- Node.js >=18
-- `npm run build` for TS/CLI
+- Node >=18
+- Build with `npm run build`
+- tesseract.js for detection
 
 ## License
 MIT

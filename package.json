@@ -1,7 +1,7 @@
 {
   "name": "waterboy",
   "version": "1.0.0",
-  "description": "Modular TypeScript SDK and CLI for adding watermarks to images using Jimp",
+  "description": "Modular TS SDK/CLI for adding/removing text watermarks (Jimp + Tesseract OCR)",
   "main": "dist/sdk.js",
   "types": "dist/sdk.d.ts",
   "bin": {
@@ -14,14 +14,22 @@
     "example": "node examples/example.js",
     "prepublishOnly": "npm run build"
   },
-  "keywords": ["watermark", "cli", "image", "jimp", "typescript", "sdk"],
+  "keywords": [
+    "watermark",
+    "cli",
+    "image",
+    "jimp",
+    "typescript",
+    "sdk"
+  ],
   "author": "AI Assistant",
   "license": "MIT",
   "dependencies": {
     "chalk": "^4.1.2",
     "commander": "^12.1.0",
     "jimp": "^1.6.0",
-    "ora": "^5.4.1"
+    "ora": "^5.4.1",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@types/jest": "^29.5.12",

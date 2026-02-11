@@ -48,3 +48,40 @@ export interface CLIOptions {
   concurrency?: string;
 }
 
+/** Text detection result from OCR. */
+export interface TextDetection {
+  /** Detected text string. */
+  text: string;
+  /** Confidence score (0-100). */
+  confidence: number;
+  /** Bounding box. */
+  bbox: { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * Options for text/watermark removal.
+ */
+export interface RemovalOptions {
+  /** Inpainting strategy (default: 'local'). */
+  strategy?: 'local';
+  /** If true, return detections only (no image mod). Default false. */
+  dryRun?: boolean;
+  /** Tesseract language (default: 'eng'). */
+  lang?: string;
+  /** Min confidence for detection (default: 70). */
+  confidence?: number;
+  /** Return debug mask Buffer if true (for CLI --debug). */
+  debug?: boolean;
+  /** If true, return Readable stream (like add). */
+  returnStream?: boolean;
+}
+
+/** CLI options extended for remove command. */
+export interface CLIRemoveOptions extends CLIOptions {
+  strategy?: string;
+  dryRun?: boolean;
+  lang?: string;
+  confidence?: string;
+  debug?: boolean;
+}
+

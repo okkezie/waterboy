@@ -7,7 +7,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import readline from 'readline';
 import { Waterboy } from './sdk';
-import type { WatermarkOptions, CLIOptions, Position, FontWeight } from './types';
+import type { WatermarkOptions, CLIOptions, Position, FontWeight, RemovalOptions, CLIRemoveOptions } from './types';
 import { Readable } from 'stream';
 
 /**
@@ -17,7 +17,7 @@ const program = new Command();
 
 program
   .name('waterboy')
-  .description('Add text watermarks to images')
+  .description('Add/remove text watermarks using Jimp + Tesseract')
   .version('1.0.0');
 
 program
@@ -138,6 +138,97 @@ program
         const watermarked = await waterboy.add(buffer, opts);
         await fs.writeFile(outputPath, watermarked);
         spinner.succeed(chalk.green(`Watermark added: ${outputPath}`));
+      }
+    } catch (error: any) {
+      spinner.fail(chalk.red(`Error: ${error.message}`));
+      process.exit(1);
+    }
+  });
+
+// Remove command: waterboy remove <path> [options] with --debug for mask
+program
+  .command('remove')
+  .description('Remove detected text/watermarks via OCR + local inpainting')
+  .argument('[path]', 'Input image path')
+  .option('-i, --input <file>', 'Input image (alt to arg)')
+  .option('-o, --output <file>', 'Output path')
+  .option('--dry-run', 'Only detect, no removal')
+  .option('--debug', 'Export binary text mask (PNG)')
+  .option('-s, --strategy <local>', 'Strategy', 'local')
+  .option('-l, --lang <lang>', 'OCR lang', 'eng')
+  .option('-c, --confidence <num>', 'Confidence threshold', '70')
+  .option('--dir <directory>', 'Batch dir')
+  .option('--concurrency <n>', 'Batch limit', '3')
+  .action(async (pathArg: string | undefined, options: CLIRemoveOptions) => {
+    const waterboy = new Waterboy();
+    const spinner = ora();
+
+    try {
+      const inputPath = pathArg || options.input;
+      const dryRun = !!options.dryRun;
+      const debug = !!options.debug;
+      const concurrency = parseInt(options.concurrency || '3') || 3;
+      const confidence = parseInt(options.confidence || '70') || 70;
+
+      if (!inputPath && !options.dir) {
+        throw new Error('Input required (--input, <path> or --dir)');
+      }
+
+      const removalOpts: RemovalOptions = {
+        strategy: options.strategy as any || 'local',
+        dryRun,
+        lang: options.lang || 'eng',
+        confidence,
+        debug
+      };
+
+      if (options.dir) {
+        const dir = options.dir;
+        spinner.start(chalk.blue(`Processing ${dir}...`));
+        const files = await fs.readdir(dir);
+        const imageFiles = files.filter(f => /\.(jpg|jpeg|png)$/i.test(f));
+        let processed = 0;
+
+        const processChunk = async (chunk: string[]) => {
+          await Promise.all(chunk.map(async file => {
+            const inPath = path.join(dir, file);
+            const ext = path.extname(file);
+            const base = path.basename(file, ext);
+            const outPath = path.join(dir, `${base}_cleaned${ext}`);
+            if (await fileExists(outPath)) {
+              spinner.warn(chalk.yellow(`Skip ${file}`));
+              return;
+            }
+            const buf = await fs.readFile(inPath);
+            const res = await waterboy.remove(buf, removalOpts);
+            if (!dryRun) await fs.writeFile(outPath, res as Buffer);
+            else console.log(`Detections for ${file}:`, res);
+            processed++;
+            spinner.text = `Processed ${processed}/${imageFiles.length}`;
+          }));
+        };
+
+        for (let i = 0; i < imageFiles.length; i += concurrency) {
+          await processChunk(imageFiles.slice(i, i + concurrency));
+        }
+        spinner.succeed(chalk.green(`Batch done: ${processed} images.`));
+      } else {
+        if (!(await fileExists(inputPath!))) throw new Error(`No ${inputPath}`);
+        const ext = path.extname(inputPath!);
+        const suffix = debug ? '_mask.png' : '_cleaned' + ext;
+        const defaultOut = path.join(path.dirname(inputPath!), path.basename(inputPath!, ext) + suffix);
+        const outPath = options.output || defaultOut;
+
+        spinner.start(chalk.blue(`Removing from ${inputPath}...`));
+        const buf = await fs.readFile(inputPath!);
+        const res = await waterboy.remove(buf, removalOpts);
+        if (dryRun) {
+          console.dir(res, {depth: null});
+          spinner.succeed('Dry-run done.');
+          return;
+        }
+        await fs.writeFile(outPath, res as Buffer);
+        spinner.succeed(chalk.green(`Saved to ${outPath}`));
       }
     } catch (error: any) {
       spinner.fail(chalk.red(`Error: ${error.message}`));
