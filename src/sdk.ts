@@ -204,7 +204,7 @@ export class Waterboy {
       const aspect = w / h;
       // stroke density (thin for text)
       const density = comp.pixels.length / area;
-      if (area < 50 || area > 3000 || aspect < 0.3 || aspect > 4 || density < 0.2 || density > 0.8) return;
+      if (area < 20 || area > 5000 || aspect < 0.2 || aspect > 5 || density < 0.1 || density > 0.9) return;
       // color mean
       let sum = [0,0,0];
       comp.colorSamples.forEach(c => { sum[0] += c[0]; sum[1] += c[1]; sum[2] += c[2]; });
@@ -254,26 +254,27 @@ export class Waterboy {
    */
   private async inpaintLocal(image: any, bbox: { x: number; y: number; width: number; height: number }): Promise<void> {
     const { x, y, width, height } = bbox;
-    const pad = 5; // expanded for better coverage
-    image.scan(Math.max(0, x - pad), Math.max(0, y - pad), width + 2 * pad, height + 2 * pad, (px: number, py: number, idx: number) => {
-      let r = 0, g = 0, b = 0, count = 0;
-      // local border sampling in 4 directions for varied fill
-      const dirs = [[-pad, 0], [pad, 0], [0, -pad], [0, pad]];
-      for (const [dx, dy] of dirs) {
-        const sx = Math.max(0, Math.min(image.bitmap.width - 1, px + dx));
-        const sy = Math.max(0, Math.min(image.bitmap.height - 1, py + dy));
-        const sidx = (sy * image.bitmap.width + sx) * 4;
-        r += image.bitmap.data[sidx];
-        g += image.bitmap.data[sidx + 1];
-        b += image.bitmap.data[sidx + 2];
-        count++;
-      }
-      if (count > 0) {
-        const data = image.bitmap.data as any;
-        data[idx] = Math.floor(r / count);
-        data[idx + 1] = Math.floor(g / count);
-        data[idx + 2] = Math.floor(b / count);
-        data[idx + 3] = 255;
+    const pad = 3;
+    image.scan(Math.max(0, x - pad), Math.max(0, y - pad), width + pad * 2, height + pad * 2, (px: number, py: number, idx: number) => {
+      if (px >= x && px < x + width && py >= y && py < y + height) {
+        let r = 0, g = 0, b = 0, count = 0;
+        const dirs = [[-pad,0],[pad,0],[0,-pad],[0,pad],[-1,-1],[1,1]];
+        for (const [dx, dy] of dirs) {
+          const sx = Math.max(0, Math.min(image.bitmap.width - 1, px + dx));
+          const sy = Math.max(0, Math.min(image.bitmap.height - 1, py + dy));
+          const sidx = (sy * image.bitmap.width + sx) * 4;
+          r += image.bitmap.data[sidx];
+          g += image.bitmap.data[sidx + 1];
+          b += image.bitmap.data[sidx + 2];
+          count++;
+        }
+        if (count > 0) {
+          const data = image.bitmap.data as any;
+          data[idx] = Math.floor(r / count);
+          data[idx + 1] = Math.floor(g / count);
+          data[idx + 2] = Math.floor(b / count);
+          data[idx + 3] = 255;
+        }
       }
     });
   }
