@@ -1,8 +1,7 @@
 import { Jimp, measureText, measureTextHeight, cssColorToHex } from 'jimp';
 import { Readable } from 'stream';
 import fs from 'fs';
-// @ts-ignore
-import cv from 'opencv4nodejs';
+import sharp from 'sharp';
 import { WatermarkOptions, ImageSource, RemovalOptions, TextDetection } from './types';
 import { getFontPath, calculatePosition, loadJimpFont } from './utils';
 
@@ -103,31 +102,102 @@ export class Waterboy {
   }
 
   /**
-   * Detects text using OpenCV pipeline: CLAHE boost, Canny edges, contours for bboxes.
+   * Detects text using Sharp + custom Sobel/connected/color uniformity.
    */
   async detectText(buffer: Buffer, options: { confidence?: number } = {}): Promise<TextDetection[]> {
     const { confidence = 70 } = options;
-    // load image
-    const img = cv.imdecode(buffer);
-    // CLAHE to boost watermark text contrast
-    const clahe = new cv.CLAHE(2.0, new cv.Size(8, 8));
-    let gray = img.cvtColor(cv.COLOR_BGR2GRAY);
-    gray = clahe.apply(gray);
-    // Canny for edges
-    const edges = gray.canny(30, 100);
-    // connected components / contours to group strokes
-    const contours = edges.findContours(cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    // load raw RGB pixels
+    const metadata = await sharp(buffer).metadata();
+    const width = metadata.width!;
+    const height = metadata.height!;
+    const channels = 3;
+    const raw = await sharp(buffer).raw().toBuffer();
+    const pixels = new Uint8ClampedArray(raw as any);
+    // grayscale
+    const gray = new Uint8ClampedArray(width * height);
+    for (let i = 0; i < width * height; i++) {
+      const idx = i * channels;
+      gray[i] = Math.floor(0.299 * pixels[idx] + 0.587 * pixels[idx + 1] + 0.114 * pixels[idx + 2]);
+    }
+    // Sobel edge detection
+    const edges = new Uint8ClampedArray(width * height);
+    const sobelX = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
+    const sobelY = [-1, -2, -1, 0, 0, 0, 1, 2, 1];
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        let gx = 0, gy = 0;
+        for (let ky = -1; ky <= 1; ky++) {
+          for (let kx = -1; kx <= 1; kx++) {
+            const p = gray[(y + ky) * width + (x + kx)];
+            gx += p * sobelX[(ky + 1) * 3 + (kx + 1)];
+            gy += p * sobelY[(ky + 1) * 3 + (kx + 1)];
+          }
+        }
+        edges[y * width + x] = Math.min(255, Math.sqrt(gx * gx + gy * gy));
+      }
+    }
+    // threshold
+    const thresh = 80;
+    for (let i = 0; i < edges.length; i++) {
+      edges[i] = edges[i] > thresh ? 255 : 0;
+    }
+    // connected components (simple label scan - non-stack for TS)
+    // @ts-ignore
+    const labels = new Int32Array(width * height).fill(0);
+    let label = 1;
+    const components: Array<{pixels: number[], minX: number, minY: number, maxX: number, maxY: number}> = [];
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (edges[i] === 255 && labels[i] === 0) {
+          const comp = {pixels: [], minX: x, minY: y, maxX: x, maxY: y};
+          labels[i] = label;
+          // simple row scan for connected (simplified)
+          let start = x;
+          while (x < width && edges[y * width + x] === 255) {
+            const p = y * width + x;
+            labels[p] = label;
+            // @ts-ignore
+            comp.pixels.push(p);
+            comp.minX = Math.min(comp.minX, x);
+            comp.maxX = Math.max(comp.maxX, x);
+            x++;
+          }
+          comp.minY = Math.min(comp.minY, y);
+          comp.maxY = Math.max(comp.maxY, y);
+          components.push(comp);
+          label++;
+          x--; // adjust
+        }
+      }
+    }
+    // filter by area, aspect
     const detections: TextDetection[] = [];
-    contours.forEach((contour: any) => {
-      const area = contour.area;
-      if (area > 30 && area < 2000) { // filter small/large noise/repetition
-        const rect = contour.boundingRect();
-        if (rect.width > 8 && rect.height > 8) {
-          detections.push({
-            text: `OCR_Text`,
-            confidence: 75,
-            bbox: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-          });
+    const colorClusters: Map<string, any[]> = new Map();
+    components.forEach(comp => {
+      const w = comp.maxX - comp.minX + 1;
+      const h = comp.maxY - comp.minY + 1;
+      const area = w * h;
+      const aspect = w / h;
+      if (area > 50 && area < 5000 && aspect > 0.2 && aspect < 5) {
+        // color uniformity check
+        let sumR = 0, sumG = 0, sumB = 0, count = 0;
+        comp.pixels.forEach(p => {
+          const idx = p * channels;
+          sumR += pixels[idx];
+          sumG += pixels[idx + 1];
+          sumB += pixels[idx + 2];
+          count++;
+        });
+        const mean = [Math.floor(sumR / count), Math.floor(sumG / count), Math.floor(sumB / count)];
+        const key = mean.join(',');
+        if (!colorClusters.has(key)) colorClusters.set(key, []);
+        // @ts-ignore
+        colorClusters.get(key)!.push(comp);
+        // if cluster >1 similar color, likely watermark
+        if (colorClusters.get(key)!.length > 1) {
+          const bbox = { x: comp.minX, y: comp.minY, width: w, height: h };
+          detections.push({ text: `Watermark_Blob`, confidence: 75, bbox });
         }
       }
     });
