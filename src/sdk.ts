@@ -193,7 +193,10 @@ export class Waterboy {
     }
     // filter stroke density, geometry, color cluster
     const detections: TextDetection[] = [];
-    const colorClusters = new Map();
+    const colorClusters: Array<{ mean: number[]; comps: any[] }> = [];
+    function colorDistance(a: number[], b: number[]) {
+      return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
+    }
     components.forEach(comp => {
       const w = comp.maxX - comp.minX + 1;
       const h = comp.maxY - comp.minY + 1;
@@ -206,17 +209,25 @@ export class Waterboy {
       let sum = [0,0,0];
       comp.colorSamples.forEach(c => { sum[0] += c[0]; sum[1] += c[1]; sum[2] += c[2]; });
       const mean = sum.map(s => Math.floor(s / comp.colorSamples.length));
-      const key = mean.join(',');
-      if (!colorClusters.has(key)) colorClusters.set(key, []);
-      colorClusters.get(key).push(comp);
+      let assigned = false;
+      for (const cluster of colorClusters) {
+        if (colorDistance(cluster.mean, mean) < 25) {
+          cluster.comps.push(comp);
+          assigned = true;
+          break;
+        }
+      }
+      if (!assigned) {
+        colorClusters.push({ mean, comps: [comp] });
+      }
       // geometry align (centroids)
       const cx = (comp.minX + comp.maxX) / 2;
       const cy = (comp.minY + comp.maxY) / 2;
       // cluster by color, score
-      const cluster = colorClusters.get(key);
-      const repScore = cluster.length / 5;
-      const colorScore = 1 - (mean.reduce((a, b) => a + Math.abs(b - mean[0]), 0) / 255);
-      const geoScore = cluster.length > 3 ? 1 : 0.5;
+      const cluster = colorClusters.find(c => c.comps.includes(comp))!;
+      const repScore = cluster.comps.length / 5;
+      const colorScore = cluster.comps.length >= 3 ? 1 : 0.5;
+      const geoScore = cluster.comps.length > 3 ? 1 : 0.5;
       const strokeScore = density;
       const score = repScore * 0.4 + colorScore * 0.3 + geoScore * 0.2 + strokeScore * 0.1;
       if (score > 0.6) {
@@ -225,12 +236,15 @@ export class Waterboy {
       }
     });
     // scale bboxes back
-    const scale = origW / w;
+    const smallW = info.width!;
+    const smallH = info.height!;
+    const scaleX = origW / smallW;
+    const scaleY = origH / smallH;
     detections.forEach(d => {
-      d.bbox.x = Math.floor(d.bbox.x * scale);
-      d.bbox.y = Math.floor(d.bbox.y * scale);
-      d.bbox.width = Math.floor(d.bbox.width * scale);
-      d.bbox.height = Math.floor(d.bbox.height * scale);
+      d.bbox.x = Math.floor(d.bbox.x * scaleX);
+      d.bbox.y = Math.floor(d.bbox.y * scaleY);
+      d.bbox.width = Math.floor(d.bbox.width * scaleX);
+      d.bbox.height = Math.floor(d.bbox.height * scaleY);
     });
     return detections;
   }
