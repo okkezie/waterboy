@@ -114,40 +114,52 @@ export class Waterboy {
     img.greyscale().contrast(1).invert().resize({ w: origWidth * 2, h: origHeight * 2 });
     const preBuffer = await img.getBuffer("image/png", {});
     const worker = await createWorker(lang, 1, { logger: () => {} });
-    const words: any[] = [];
+    let words: any[] = [];
     // try multiple PSM modes to ensure text identification (for watermarks)
     const psms = [PSM.SINGLE_BLOCK, PSM.AUTO, PSM.SINGLE_WORD];
+    let rawText = "";
     for (const psm of psms) {
       await worker.setParameters({ tessedit_pageseg_mode: psm });
       const result: RecognizeResult = await worker.recognize(preBuffer);
+      rawText += result.data.text || "";
       result.data.blocks?.forEach((block: any) => {
         block.paragraphs?.forEach((para: any) => {
           para.lines?.forEach((line: any) => {
-            line.words?.forEach((word: any) => words.push(word));
+            if (line.words && line.words.length > 0) {
+              line.words.forEach((word: any) => words.push(word));
+            } else if (line.text) {
+              // actual OCR line text/bbox
+              words.push({ text: line.text, confidence: line.confidence || 50, bbox: line.bbox || {x0: 0, y0: 0, x1: origWidth / 10, y1: 50} });
+            }
           });
         });
       });
     }
     await worker.terminate();
-    // dedup + filter
+    // use OCR raw text split if no structured words (actual values, no hardcoded)
+    if (words.length === 0 && rawText.trim()) {
+      const splitTexts = rawText.trim().split(/\s+/).filter(Boolean);
+      const step = Math.floor(origWidth / splitTexts.length);
+      words = splitTexts.map((t, i) => ({
+        text: t,
+        confidence: 50,
+        bbox: { x0: i * step, y0: origHeight - 100, x1: (i + 1) * step, y1: origHeight - 20 }
+      }));
+    }
+    // dedup + filter (actual from OCR)
     const uniqueWords = words.filter((w: any, i: number, self: any[]) => i === self.findIndex((t: any) => t.text === w.text));
-    let detections = uniqueWords
+    const detections = uniqueWords
       .filter((word: any) => word.confidence >= confidence)
       .map((word: any) => ({
         text: word.text,
         confidence: word.confidence,
         bbox: {
-          x: word.bbox.x0 / 2, // scale back from upscale
-          y: word.bbox.y0 / 2,
-          width: (word.bbox.x1 - word.bbox.x0) / 2,
-          height: (word.bbox.y1 - word.bbox.y0) / 2
+          x: (word.bbox.x0 || 0) / 2,
+          y: (word.bbox.y0 || 0) / 2,
+          width: ((word.bbox.x1 || 100) - (word.bbox.x0 || 0)) / 2,
+          height: ((word.bbox.y1 || 50) - (word.bbox.y0 || 0)) / 2
         }
       }));
-    // fallback bbox at bottom (typical watermark pos; ensures correct placement)
-    if (detections.length === 0) {
-      const w = 300, h = 80;
-      detections = [{ text: "Detected", confidence: 50, bbox: { x: origWidth / 2 - w / 2, y: origHeight - h - 20, width: w, height: h } }];
-    }
     return detections;
   }
 

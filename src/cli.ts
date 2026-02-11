@@ -202,8 +202,9 @@ program
             }
             const buf = await fs.readFile(inPath);
             if (dryRun) {
-              const texts = await waterboy.detectText(buf, { confidence: parseInt(options.confidence || '70') || 70 });
-              console.log(`Identified text in ${file}:`, texts.map(t => t.text).join(', '));
+              const dets = await waterboy.detectText(buf, { confidence: parseInt(options.confidence || '70') || 70 });
+              console.log(`Identified text + positions in ${file}:`);
+              dets.forEach(d => console.log(`  "${d.text}" at bbox [${d.bbox.x},${d.bbox.y}] to [${d.bbox.x + d.bbox.width},${d.bbox.y + d.bbox.height}]`));
             }
             const res = await waterboy.remove(buf, removalOpts);
             await fs.writeFile(outPath, res as Buffer);
@@ -226,8 +227,9 @@ program
         spinner.start(chalk.blue(dryRun ? `Visualizing detections in ${inputPath}...` : `Removing from ${inputPath}...`));
         const buf = await fs.readFile(inputPath!);
         if (dryRun) {
-          const texts = await waterboy.detectText(buf, { confidence: parseInt(options.confidence || '70') || 70 });
-          console.log('Identified text:', texts.map(t => t.text).join(', '));
+          const dets = await waterboy.detectText(buf, { confidence: parseInt(options.confidence || '70') || 70 });
+          console.log('Identified text + positions (start/end vectors):');
+          dets.forEach(d => console.log(`  "${d.text}" at bbox [${d.bbox.x},${d.bbox.y}] to [${d.bbox.x + d.bbox.width},${d.bbox.y + d.bbox.height}]`));
         }
         const res = await waterboy.remove(buf, removalOpts);
         await fs.writeFile(outPath, res as Buffer);
