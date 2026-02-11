@@ -161,7 +161,7 @@ export class Waterboy {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x;
       if (dilated[i] === 255 && labels[i] === 0) {
-        const comp = {pixels: [], minX: x, minY: y, maxX: x, maxY: y, colorSamples: []};
+        const comp = {pixels: [] as number[], minX: x, minY: y, maxX: x, maxY: y, colorSamples: [] as number[][]};
         const queue: any[] = [i];
         labels[i] = label;
         while (queue.length) {
