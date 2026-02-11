@@ -157,6 +157,7 @@ program
   .option('-s, --strategy <local>', 'Strategy', 'local')
   .option('-l, --lang <lang>', 'OCR lang', 'eng')
   .option('-c, --confidence <num>', 'Confidence threshold', '70')
+  .option('-wo, --warn-overwrite <boolean>', 'Warn before overwrite', 'true')
   .option('--dir <directory>', 'Batch dir')
   .option('--concurrency <n>', 'Batch limit', '3')
   .action(async (pathArg: string | undefined, options: CLIRemoveOptions) => {
@@ -169,6 +170,7 @@ program
       const debug = !!options.debug;
       const concurrency = parseInt(options.concurrency || '3') || 3;
       const confidence = parseInt(options.confidence || '70') || 70;
+      const warnOverwrite = options.warnOverwrite !== 'false';
 
       if (!inputPath && !options.dir) {
         throw new Error('Input required (--input, <path> or --dir)');
@@ -196,8 +198,8 @@ program
             const base = path.basename(file, ext);
             const suffix = dryRun ? '_detected' + ext : (debug ? '_mask.png' : '_cleaned' + ext);
             const outPath = path.join(dir, `${base}${suffix}`);
-            if (await fileExists(outPath)) {
-              spinner.warn(chalk.yellow(`Skip ${file}`));
+            if (warnOverwrite && await fileExists(outPath)) {
+              spinner.warn(chalk.yellow(`Skip ${file} (output exists)`));
               return;
             }
             const buf = await fs.readFile(inPath);
@@ -223,6 +225,19 @@ program
         const suffix = dryRun ? '_detected' + ext : (debug ? '_mask.png' : '_cleaned' + ext);
         const defaultOut = path.join(path.dirname(inputPath!), path.basename(inputPath!, ext) + suffix);
         const outPath = options.output || defaultOut;
+
+        // warn overwrite like add
+        if (warnOverwrite && await fileExists(outPath)) {
+          const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+          const answer = await new Promise<string>(resolve => {
+            rl.question(`Output ${outPath} exists. Overwrite? (y/N): `, resolve);
+          });
+          rl.close();
+          if (answer.toLowerCase() !== 'y') {
+            spinner.warn(chalk.yellow('Overwrite cancelled.'));
+            return;
+          }
+        }
 
         spinner.start(chalk.blue(dryRun ? `Visualizing detections in ${inputPath}...` : `Removing from ${inputPath}...`));
         const buf = await fs.readFile(inputPath!);
