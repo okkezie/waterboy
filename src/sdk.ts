@@ -102,104 +102,135 @@ export class Waterboy {
   }
 
   /**
-   * Detects text using Sharp + custom Sobel/connected/color uniformity.
+   * Detects text using Sharp + Sobel/BFS/dilation/color/geometry.
    */
   async detectText(buffer: Buffer, options: { confidence?: number } = {}): Promise<TextDetection[]> {
     const { confidence = 70 } = options;
-    // load raw RGB pixels
+    // downscale for speed
     const metadata = await sharp(buffer).metadata();
-    const width = metadata.width!;
-    const height = metadata.height!;
-    const channels = 3;
-    const raw = await sharp(buffer).raw().toBuffer();
-    const pixels = new Uint8ClampedArray(raw as any);
-    // grayscale
-    const gray = new Uint8ClampedArray(width * height);
-    for (let i = 0; i < width * height; i++) {
-      const idx = i * channels;
+    const origW = metadata.width!;
+    const origH = metadata.height!;
+    const small = await sharp(buffer).resize(400, null, {fit: 'inside'}).raw().toBuffer({resolveWithObject: true});
+    const {data, info} = small;
+    let w = info.width!, h = info.height!;
+    const ch = 3;
+    const pixels = new Uint8ClampedArray(data as any);
+    // gray
+    const gray = new Uint8ClampedArray(w * h);
+    for (let i = 0; i < w * h; i++) {
+      const idx = i * ch;
       gray[i] = Math.floor(0.299 * pixels[idx] + 0.587 * pixels[idx + 1] + 0.114 * pixels[idx + 2]);
     }
-    // Sobel edge detection
-    const edges = new Uint8ClampedArray(width * height);
-    const sobelX = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
-    const sobelY = [-1, -2, -1, 0, 0, 0, 1, 2, 1];
-    for (let y = 1; y < height - 1; y++) {
-      for (let x = 1; x < width - 1; x++) {
-        let gx = 0, gy = 0;
-        for (let ky = -1; ky <= 1; ky++) {
-          for (let kx = -1; kx <= 1; kx++) {
-            const p = gray[(y + ky) * width + (x + kx)];
-            gx += p * sobelX[(ky + 1) * 3 + (kx + 1)];
-            gy += p * sobelY[(ky + 1) * 3 + (kx + 1)];
-          }
-        }
-        edges[y * width + x] = Math.min(255, Math.sqrt(gx * gx + gy * gy));
+    // blur for stable edges
+    const blurred = new Uint8ClampedArray(w * h);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      let s = 0;
+      for (let ky = -1; ky <= 1; ky++) for (let kx = -1; kx <= 1; kx++) s += gray[(y + ky) * w + (x + kx)];
+      blurred[y * w + x] = Math.floor(s / 9);
+    }
+    // Sobel
+    const edges = new Uint8ClampedArray(w * h);
+    const sx = [-1,0,1,-2,0,2,-1,0,1], sy = [-1,-2,-1,0,0,0,1,2,1];
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      let gx = 0, gy = 0;
+      for (let ky = -1; ky <= 1; ky++) for (let kx = -1; kx <= 1; kx++) {
+        const p = blurred[(y + ky) * w + (x + kx)];
+        gx += p * sx[(ky + 1) * 3 + (kx + 1)];
+        gy += p * sy[(ky + 1) * 3 + (kx + 1)];
       }
+      edges[y * w + x] = Math.min(255, Math.sqrt(gx * gx + gy * gy));
     }
     // threshold
-    const thresh = 80;
-    for (let i = 0; i < edges.length; i++) {
-      edges[i] = edges[i] > thresh ? 255 : 0;
-    }
-    // connected components (simple label scan - non-stack for TS)
-    // @ts-ignore
-    const labels = new Int32Array(width * height).fill(0);
-    let label = 1;
-    const components: Array<{pixels: number[], minX: number, minY: number, maxX: number, maxY: number}> = [];
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const i = y * width + x;
-        if (edges[i] === 255 && labels[i] === 0) {
-          const comp = {pixels: [], minX: x, minY: y, maxX: x, maxY: y};
-          labels[i] = label;
-          // simple row scan for connected (simplified)
-          let start = x;
-          while (x < width && edges[y * width + x] === 255) {
-            const p = y * width + x;
-            labels[p] = label;
-            // @ts-ignore
-            comp.pixels.push(p);
-            comp.minX = Math.min(comp.minX, x);
-            comp.maxX = Math.max(comp.maxX, x);
-            x++;
-          }
-          comp.minY = Math.min(comp.minY, y);
-          comp.maxY = Math.max(comp.maxY, y);
-          components.push(comp);
-          label++;
-          x--; // adjust
-        }
+    for (let i = 0; i < edges.length; i++) edges[i] = edges[i] > 60 ? 255 : 0;
+    // dilation to merge characters
+    const dilated = new Uint8ClampedArray(w * h);
+    for (let i = 0; i < edges.length; i++) dilated[i] = edges[i];
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (edges[i] === 0) {
+        let sum = 0;
+        for (let ky = -1; ky <= 1; ky++) for (let kx = -1; kx <= 1; kx++) sum += edges[(y + ky) * w + (x + kx)];
+        if (sum > 0) dilated[i] = 255;
       }
     }
-    // filter by area, aspect
+    // BFS flood-fill for 8-connected blobs
+    const labels = new Int32Array(w * h).fill(0);
+    let label = 1;
+    const components = [];
+    const dirs = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (dilated[i] === 255 && labels[i] === 0) {
+        const comp = {pixels: [], minX: x, minY: y, maxX: x, maxY: y, colorSamples: []};
+        const queue: any[] = [i];
+        labels[i] = label;
+        while (queue.length) {
+          const p = queue.shift()!;
+          const py = Math.floor(p / w), px = p % w;
+          comp.pixels.push(p);
+          comp.minX = Math.min(comp.minX, px);
+          comp.minY = Math.min(comp.minY, py);
+          comp.maxX = Math.max(comp.maxX, px);
+          comp.maxY = Math.max(comp.maxY, py);
+          // sample original color
+          const cidx = p * ch;
+          comp.colorSamples.push([pixels[cidx], pixels[cidx+1], pixels[cidx+2]]);
+          for (const [dy, dx] of dirs) {
+            const nx = px + dx, ny = py + dy;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+              const ni = ny * w + nx;
+              if (dilated[ni] === 255 && labels[ni] === 0) {
+                labels[ni] = label;
+                // @ts-ignore
+                queue.push(ni);
+              }
+            }
+          }
+        }
+        components.push(comp);
+        label++;
+      }
+    }
+    // filter stroke density, geometry, color cluster
     const detections: TextDetection[] = [];
-    const colorClusters: Map<string, any[]> = new Map();
+    const colorClusters = new Map();
     components.forEach(comp => {
       const w = comp.maxX - comp.minX + 1;
       const h = comp.maxY - comp.minY + 1;
       const area = w * h;
       const aspect = w / h;
-      if (area > 50 && area < 5000 && aspect > 0.2 && aspect < 5) {
-        // color uniformity check
-        let sumR = 0, sumG = 0, sumB = 0, count = 0;
-        comp.pixels.forEach(p => {
-          const idx = p * channels;
-          sumR += pixels[idx];
-          sumG += pixels[idx + 1];
-          sumB += pixels[idx + 2];
-          count++;
-        });
-        const mean = [Math.floor(sumR / count), Math.floor(sumG / count), Math.floor(sumB / count)];
-        const key = mean.join(',');
-        if (!colorClusters.has(key)) colorClusters.set(key, []);
-        // @ts-ignore
-        colorClusters.get(key)!.push(comp);
-        // if cluster >1 similar color, likely watermark
-        if (colorClusters.get(key)!.length > 1) {
-          const bbox = { x: comp.minX, y: comp.minY, width: w, height: h };
-          detections.push({ text: `Watermark_Blob`, confidence: 75, bbox });
-        }
+      // stroke density (thin for text)
+      const density = comp.pixels.length / area;
+      if (area < 50 || area > 3000 || aspect < 0.3 || aspect > 4 || density < 0.2 || density > 0.8) return;
+      // color mean
+      let sum = [0,0,0];
+      comp.colorSamples.forEach(c => { sum[0] += c[0]; sum[1] += c[1]; sum[2] += c[2]; });
+      const mean = sum.map(s => Math.floor(s / comp.colorSamples.length));
+      const key = mean.join(',');
+      if (!colorClusters.has(key)) colorClusters.set(key, []);
+      colorClusters.get(key).push(comp);
+      // geometry align (centroids)
+      const cx = (comp.minX + comp.maxX) / 2;
+      const cy = (comp.minY + comp.maxY) / 2;
+      // cluster by color, score
+      const cluster = colorClusters.get(key);
+      const repScore = cluster.length / 5;
+      const colorScore = 1 - (mean.reduce((a, b) => a + Math.abs(b - mean[0]), 0) / 255);
+      const geoScore = cluster.length > 3 ? 1 : 0.5;
+      const strokeScore = density;
+      const score = repScore * 0.4 + colorScore * 0.3 + geoScore * 0.2 + strokeScore * 0.1;
+      if (score > 0.6) {
+        const bbox = { x: comp.minX, y: comp.minY, width: w, height: h };
+        detections.push({ text: `Watermark`, confidence: Math.floor(score * 100), bbox });
       }
+    });
+    // scale bboxes back
+    const scale = origW / w;
+    detections.forEach(d => {
+      d.bbox.x = Math.floor(d.bbox.x * scale);
+      d.bbox.y = Math.floor(d.bbox.y * scale);
+      d.bbox.width = Math.floor(d.bbox.width * scale);
+      d.bbox.height = Math.floor(d.bbox.height * scale);
     });
     return detections;
   }
