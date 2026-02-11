@@ -201,6 +201,10 @@ program
               return;
             }
             const buf = await fs.readFile(inPath);
+            if (dryRun) {
+              const texts = await waterboy.detectText(buf, { confidence: parseInt(options.confidence || '70') || 70 });
+              console.log(`Identified text in ${file}:`, texts.map(t => t.text).join(', '));
+            }
             const res = await waterboy.remove(buf, removalOpts);
             await fs.writeFile(outPath, res as Buffer);
             processed++;
@@ -221,6 +225,10 @@ program
 
         spinner.start(chalk.blue(dryRun ? `Visualizing detections in ${inputPath}...` : `Removing from ${inputPath}...`));
         const buf = await fs.readFile(inputPath!);
+        if (dryRun) {
+          const texts = await waterboy.detectText(buf, { confidence: parseInt(options.confidence || '70') || 70 });
+          console.log('Identified text:', texts.map(t => t.text).join(', '));
+        }
         const res = await waterboy.remove(buf, removalOpts);
         await fs.writeFile(outPath, res as Buffer);
         spinner.succeed(chalk.green(`Saved to ${outPath}`));

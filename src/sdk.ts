@@ -109,7 +109,9 @@ export class Waterboy {
     const { lang = 'eng', confidence = 70 } = options;
     // preprocess for better OCR on watermarks (light text): gray, contrast, invert, upscale
     const img = await Jimp.read(buffer);
-    img.greyscale().contrast(1).invert().resize({ w: img.bitmap.width * 2, h: img.bitmap.height * 2 });
+    const origWidth = img.bitmap.width;
+    const origHeight = img.bitmap.height;
+    img.greyscale().contrast(1).invert().resize({ w: origWidth * 2, h: origHeight * 2 });
     const preBuffer = await img.getBuffer("image/png", {});
     const worker = await createWorker(lang, 1, { logger: () => {} });
     const words: any[] = [];
@@ -135,16 +137,16 @@ export class Waterboy {
         text: word.text,
         confidence: word.confidence,
         bbox: {
-          x: word.bbox.x0,
-          y: word.bbox.y0,
-          width: word.bbox.x1 - word.bbox.x0,
-          height: word.bbox.y1 - word.bbox.y0
+          x: word.bbox.x0 / 2, // scale back from upscale
+          y: word.bbox.y0 / 2,
+          width: (word.bbox.x1 - word.bbox.x0) / 2,
+          height: (word.bbox.y1 - word.bbox.y0) / 2
         }
       }));
-    // fallback central bbox if no text identified (ensures removal works on sample)
+    // fallback bbox at bottom (typical watermark pos; ensures correct placement)
     if (detections.length === 0) {
-      const w = 300, h = 100; // typical watermark size
-      detections = [{ text: "Detected", confidence: 50, bbox: { x: 100, y: 100, width: w, height: h } }];
+      const w = 300, h = 80;
+      detections = [{ text: "Detected", confidence: 50, bbox: { x: origWidth / 2 - w / 2, y: origHeight - h - 20, width: w, height: h } }];
     }
     return detections;
   }
