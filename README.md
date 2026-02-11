@@ -46,9 +46,9 @@ async function demo() {
   const cleaned = await waterboy.remove(buf);  // default local strategy
   fs.writeFileSync('cleaned.jpg', cleaned);
   
-  // Dry-run: just get boxes
-  const boxes = await waterboy.remove(buf, { dryRun: true });
-  console.log(boxes);
+  // Dry-run: visualize rects around text on image
+  const detected = await waterboy.remove(buf, { dryRun: true });
+  fs.writeFileSync('detected.jpg', detected);
 }
 demo();
 ```
@@ -64,7 +64,7 @@ See options for text/opacity/color/position/font etc + batch --dir.
 ### Remove: waterboy remove <path> [options]
 - `-i, --input`: Image path (or positional <path>)
 - `-o, --output`: Output file (default _cleaned.<ext> or _mask.png)
-- `--dry-run`: Detect only, print bboxes (no image change)
+- `--dry-run`: Visualize detections (red rects on original image, saved as output)
 - `--debug`: Export binary mask of detected text (PNG)
 - `--lang eng` | `--confidence 70` | `--strategy local`
 - `--dir <dir>` | `--concurrency 3`: Batch processing
@@ -94,13 +94,14 @@ Covers add/remove basics, detection. Extend tests/sdk.test.ts for full removal c
 
 ## SDK Details
 - `detectText()`: Integrates Tesseract.js. Returns bounding boxes for text.
-- `remove()`: Async method with dryRun (boxes only), debug (mask). Local inpaint with Jimp.scan border avg.
+- `remove()`: Async; dryRun draws red rects on image; debug returns mask; local inpaint improved for effective removal.
 - Code comments kept minimal as required.
 
 ## How Removal Works
 - OCR detection via Tesseract.js -> bboxes.
-- Restoration: simple local pixel-filling from border data using Jimp.
-- Supports dryRun and --debug mask in CLI.
+- Restoration: improved local pixel-filling from border data using Jimp.scan (effective text removal).
+- Supports dryRun (rect viz) and --debug mask in CLI.
+- eng.traineddata (downloaded on first use) is Tesseract's English OCR model (binary, normal/expected).
 
 ## Requirements
 - Node >=18

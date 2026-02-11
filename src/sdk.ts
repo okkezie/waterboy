@@ -137,21 +137,19 @@ export class Waterboy {
    */
   private async inpaintLocal(image: any, bbox: { x: number; y: number; width: number; height: number }): Promise<void> {
     const { x, y, width, height } = bbox;
-    const pad = 2;
-    image.scan(x, y, width, height, (px: number, py: number, idx: number) => {
+    const pad = 5; // expanded for better coverage
+    image.scan(Math.max(0, x - pad), Math.max(0, y - pad), width + 2 * pad, height + 2 * pad, (px: number, py: number, idx: number) => {
       let r = 0, g = 0, b = 0, count = 0;
-      for (let dx = -pad; dx <= width + pad; dx++) {
-        for (let dy = -pad; dy <= height + pad; dy++) {
-          if (dx < 0 || dx >= width || dy < 0 || dy >= height) {
-            const sx = Math.max(0, Math.min(image.bitmap.width - 1, x + dx));
-            const sy = Math.max(0, Math.min(image.bitmap.height - 1, y + dy));
-            const sidx = (sy * image.bitmap.width + sx) * 4;
-            r += image.bitmap.data[sidx];
-            g += image.bitmap.data[sidx + 1];
-            b += image.bitmap.data[sidx + 2];
-            count++;
-          }
-        }
+      // local border sampling in 4 directions for varied fill
+      const dirs = [[-pad, 0], [pad, 0], [0, -pad], [0, pad]];
+      for (const [dx, dy] of dirs) {
+        const sx = Math.max(0, Math.min(image.bitmap.width - 1, px + dx));
+        const sy = Math.max(0, Math.min(image.bitmap.height - 1, py + dy));
+        const sidx = (sy * image.bitmap.width + sx) * 4;
+        r += image.bitmap.data[sidx];
+        g += image.bitmap.data[sidx + 1];
+        b += image.bitmap.data[sidx + 2];
+        count++;
       }
       if (count > 0) {
         const data = image.bitmap.data as any;
@@ -161,6 +159,46 @@ export class Waterboy {
         data[idx + 3] = 255;
       }
     });
+  }
+
+  /**
+   * Draw red rect borders around detections for dry-run viz (on image in place).
+   */
+  private drawDetectionRects(image: any, detections: TextDetection[]): void {
+    const rectColor = 0xff0000ff; // red
+    for (const det of detections) {
+      const { x, y, width, height } = det.bbox;
+      // top/bottom
+      image.scan(x, y, width, 2, (px: number, py: number, idx: number) => {
+        const data = image.bitmap.data as any;
+        data[idx] = (rectColor >> 16) & 255;
+        data[idx + 1] = (rectColor >> 8) & 255;
+        data[idx + 2] = rectColor & 255;
+        data[idx + 3] = 255;
+      });
+      image.scan(x, y + height - 2, width, 2, (px: number, py: number, idx: number) => {
+        const data = image.bitmap.data as any;
+        data[idx] = (rectColor >> 16) & 255;
+        data[idx + 1] = (rectColor >> 8) & 255;
+        data[idx + 2] = rectColor & 255;
+        data[idx + 3] = 255;
+      });
+      // left/right
+      image.scan(x, y, 2, height, (px: number, py: number, idx: number) => {
+        const data = image.bitmap.data as any;
+        data[idx] = (rectColor >> 16) & 255;
+        data[idx + 1] = (rectColor >> 8) & 255;
+        data[idx + 2] = rectColor & 255;
+        data[idx + 3] = 255;
+      });
+      image.scan(x + width - 2, y, 2, height, (px: number, py: number, idx: number) => {
+        const data = image.bitmap.data as any;
+        data[idx] = (rectColor >> 16) & 255;
+        data[idx + 1] = (rectColor >> 8) & 255;
+        data[idx + 2] = rectColor & 255;
+        data[idx + 3] = 255;
+      });
+    }
   }
 
   // Overloads for remove similar to add
@@ -201,7 +239,13 @@ export class Waterboy {
     const detections = await this.detectText(buffer, { lang, confidence });
 
     if (dryRun) {
-      return detections;
+      // draw red rects around detections on original (visualize)
+      this.drawDetectionRects(image, detections);
+      const outBuffer = await image.getBuffer('image/jpeg', {});
+      if (returnStream) {
+        return Readable.from(outBuffer as any);
+      }
+      return outBuffer;
     }
 
     // inpaint each detection

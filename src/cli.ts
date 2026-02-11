@@ -152,7 +152,7 @@ program
   .argument('[path]', 'Input image path')
   .option('-i, --input <file>', 'Input image (alt to arg)')
   .option('-o, --output <file>', 'Output path')
-  .option('--dry-run', 'Only detect, no removal')
+  .option('--dry-run', 'Visualize detections with red rects (no removal)')
   .option('--debug', 'Export binary text mask (PNG)')
   .option('-s, --strategy <local>', 'Strategy', 'local')
   .option('-l, --lang <lang>', 'OCR lang', 'eng')
@@ -194,15 +194,15 @@ program
             const inPath = path.join(dir, file);
             const ext = path.extname(file);
             const base = path.basename(file, ext);
-            const outPath = path.join(dir, `${base}_cleaned${ext}`);
+            const suffix = dryRun ? '_detected' + ext : (debug ? '_mask.png' : '_cleaned' + ext);
+            const outPath = path.join(dir, `${base}${suffix}`);
             if (await fileExists(outPath)) {
               spinner.warn(chalk.yellow(`Skip ${file}`));
               return;
             }
             const buf = await fs.readFile(inPath);
             const res = await waterboy.remove(buf, removalOpts);
-            if (!dryRun) await fs.writeFile(outPath, res as Buffer);
-            else console.log(`Detections for ${file}:`, res);
+            await fs.writeFile(outPath, res as Buffer);
             processed++;
             spinner.text = `Processed ${processed}/${imageFiles.length}`;
           }));
@@ -215,18 +215,13 @@ program
       } else {
         if (!(await fileExists(inputPath!))) throw new Error(`No ${inputPath}`);
         const ext = path.extname(inputPath!);
-        const suffix = debug ? '_mask.png' : '_cleaned' + ext;
+        const suffix = dryRun ? '_detected' + ext : (debug ? '_mask.png' : '_cleaned' + ext);
         const defaultOut = path.join(path.dirname(inputPath!), path.basename(inputPath!, ext) + suffix);
         const outPath = options.output || defaultOut;
 
-        spinner.start(chalk.blue(`Removing from ${inputPath}...`));
+        spinner.start(chalk.blue(dryRun ? `Visualizing detections in ${inputPath}...` : `Removing from ${inputPath}...`));
         const buf = await fs.readFile(inputPath!);
         const res = await waterboy.remove(buf, removalOpts);
-        if (dryRun) {
-          console.dir(res, {depth: null});
-          spinner.succeed('Dry-run done.');
-          return;
-        }
         await fs.writeFile(outPath, res as Buffer);
         spinner.succeed(chalk.green(`Saved to ${outPath}`));
       }
