@@ -373,22 +373,6 @@ export class Waterboy {
       }
     }
 
-    // debug mask: binary image with white on detected text areas
-    if (debug) {
-      const mask = new Jimp({ width: image.bitmap.width, height: image.bitmap.height, color: 0x000000ff });
-      for (const det of detections) {
-        const { x, y, width, height } = det.bbox;
-        mask.scan(x, y, width, height, (mx: number, my: number, midx: number) => {
-          const data = mask.bitmap.data as any;
-          data[midx] = 255;
-          data[midx + 1] = 255;
-          data[midx + 2] = 255;
-          data[midx + 3] = 255;
-        });
-      }
-      const maskBuffer = await mask.getBuffer('image/png', {});
-      return maskBuffer; // for CLI debug
-    }
 
     const outBuffer = await image.getBuffer('image/jpeg', {});
 
