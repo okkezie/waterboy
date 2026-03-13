@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+
+# Test outputs
+tmp/
+coverage/
+
+# Misc
+*.log
+.DS_Store
+.env
+
+# TS
+*.tsbuildinfo

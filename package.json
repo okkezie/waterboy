@@ -1,0 +1,43 @@
+{
+  "name": "waterboy",
+  "version": "1.0.0",
+  "description": "Modular TypeScript SDK and CLI for adding watermarks to images using Jimp",
+  "main": "dist/sdk.js",
+  "types": "dist/sdk.d.ts",
+  "bin": {
+    "waterboy": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js",
+    "test": "node --experimental-vm-modules ./node_modules/.bin/jest --verbose",
+    "example": "node examples/example.js",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "watermark",
+    "cli",
+    "image",
+    "jimp",
+    "typescript",
+    "sdk"
+  ],
+  "author": "AI Assistant",
+  "license": "MIT",
+  "dependencies": {
+    "chalk": "^4.1.2",
+    "commander": "^12.1.0",
+    "jimp": "^1.6.0",
+    "ora": "^5.4.1"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.14.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
